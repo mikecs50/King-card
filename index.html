@@ -1,0 +1,325 @@
+<!doctype html>
+
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>King — Jogo de Cartas (versão com validação)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .tab { display: none; }
+    .tab.active { display: block; }
+    .tab-btn.active { background-color: rgba(59,130,246,0.12); }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen p-6">
+  <div class="max-w-6xl mx-auto">
+    <header class="bg-white rounded-2xl shadow px-6 py-4 mb-6">
+      <div class="flex items-center gap-4">
+        <h1 class="text-xl font-bold">KING — Jogo de Cartas (Validação completa)</h1>
+        <div class="ml-auto grid grid-cols-4 gap-3 w-[720px]">
+          <template id="tmpl-player">
+            <div class="p-3 rounded-md bg-slate-50 border">
+              <input class="player-name bg-transparent w-full font-semibold" />
+              <div class="text-2xl font-extrabold text-amber-500 mt-2 player-total">0</div>
+            </div>
+          </template>
+        </div>
+      </div>
+      <p class="text-sm text-slate-500 mt-2">Edite os nomes dos jogadores. A pontuação total aparece aqui e atualiza instantaneamente quando guardar cada ronda.</p>
+    </header><main class="grid grid-cols-4 gap-6">
+  <!-- Tabs column -->
+  <aside class="col-span-4 md:col-span-1">
+    <div class="bg-white rounded-2xl shadow p-4 sticky top-6">
+      <h2 class="font-semibold mb-2">Rondas (mãos)</h2>
+      <div id="tabs" class="flex flex-col gap-2"></div>
+
+      <div class="mt-4">
+        <button id="resetAll" class="w-full px-3 py-2 rounded bg-red-100 text-red-700">Resetar jogo</button>
+        <button id="exportHtml" class="w-full mt-2 px-3 py-2 rounded bg-emerald-100 text-emerald-700">Exportar HTML</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Content -->
+  <section class="col-span-4 md:col-span-3">
+    <div id="content-area"></div>
+  </section>
+</main>
+
+<footer class="text-sm text-slate-500 mt-6">Regras implementadas: validações de vazas e limites conforme o regulamento do King. Guardado localmente no navegador.</footer>
+
+  </div>  <script>
+    // --- Configurações das rondas conforme as regras dadas ---
+    const RONDAS = [
+      { id: 'neg1', label: '1 - Não fazer vazas', help: 'Cada vaza = -20 pontos. Total de vazas nesta mão: 13.', expectedTricks: 13, type: 'tricks', perTrick: -20},
+      { id: 'neg2', label: '2 - Não fazer Copas', help: 'Cada carta de Copas = -20. Total de Copas: 13.', expectedTricks: 13, type: 'cards', perCard: -20},
+      { id: 'neg3', label: '3 - Não fazer Damas', help: 'Cada Dama = -50. Total de Damas: 4.', expectedTricks: 4, type: 'cards', perCard: -50},
+      { id: 'neg4', label: '4 - Não receber Reis e Valetes', help: 'Cada Rei/Valete = -30. Total (K+J): 8.', expectedTricks: 8, type: 'cards', perCard: -30},
+      { id: 'neg5', label: '5 - Não fazer o Rei de Copas (King)', help: 'Quem receber o Rei de Copas perde -160 pontos. Deve ser exactamente 1 receptor.', type: 'king', perKing: -160},
+      { id: 'neg6', label: '6 - Não fazer as duas últimas vazas', help: 'As duas últimas vazas: cada uma vale -90 pontos. Total de vazas nesta jogada: 2.', expectedTricks: 2, type: 'tricks', perTrick: -90},
+
+      // Festas (4 rondas) — permite escolher Para Cima ou Para Baixo
+      { id: 'fest1', label: 'Festa 1', help: 'Festa — Escolha Para Cima (+25/vaza) ou Para Baixo (base 325 -75/vaza). Total de vazas da mão: 13.', type:'festa'},
+      { id: 'fest2', label: 'Festa 2', help: 'Festa — Escolha Para Cima (+25/vaza) ou Para Baixo (base 325 -75/vaza).', type:'festa'},
+      { id: 'fest3', label: 'Festa 3', help: 'Festa — Escolha Para Cima (+25/vaza) ou Para Baixo (base 325 -75/vaza).', type:'festa'},
+      { id: 'fest4', label: 'Festa 4', help: 'Festa — Escolha Para Cima (+25/vaza) ou Para Baixo (base 325 -75/vaza).', type:'festa'}
+    ];
+
+    // Estado
+    const state = {
+      players: ['Jogador 1','Jogador 2','Jogador 3','Jogador 4'],
+      totals: [0,0,0,0],
+      rounds: [] // will hold saved round results
+    };
+
+    // --- Utilidades DOM ---
+    const $ = sel => document.querySelector(sel);
+    const $$ = sel => Array.from(document.querySelectorAll(sel));
+
+    // Render players (top area)
+    function renderPlayersHeader(){
+      const container = document.querySelector('header .grid');
+      // we will render inside the existing header grid (index 0)
+      const headerGrid = document.querySelector('header .grid') || document.querySelector('header div:nth-child(1) div:nth-child(2)');
+      // instead we'll inject into the DOM directly after header
+      const parent = document.querySelector('header > div > div') || document.querySelector('header');
+      // clear previously created
+      parent.innerHTML = '';
+      // create 4 player blocks
+      for(let i=0;i<4;i++){
+        const wrapper = document.createElement('div');
+        wrapper.className = 'p-3 rounded-md bg-slate-50 border flex flex-col';
+        const input = document.createElement('input');
+        input.value = state.players[i];
+        input.className = 'player-name bg-transparent w-full font-semibold text-slate-800';
+        input.addEventListener('input', ()=>{ state.players[i]=input.value || `Jogador ${i+1}`; renderAllTabs(); renderScores(); saveLocal(); });
+        const totalDiv = document.createElement('div'); totalDiv.className = 'text-2xl font-extrabold text-amber-500 mt-2 player-total'; totalDiv.id = `total-${i}`; totalDiv.innerText = state.totals[i];
+        wrapper.appendChild(input); wrapper.appendChild(totalDiv);
+        parent.appendChild(wrapper);
+      }
+    }
+
+    // Render tabs list and content area
+    function renderTabs(){
+      const tabs = $('#tabs'); tabs.innerHTML='';
+      const contentArea = $('#content-area'); contentArea.innerHTML='';
+
+      RONDAS.forEach((r, idx)=>{
+        // tab button
+        const btn = document.createElement('button');
+        btn.className = 'tab-btn text-left px-3 py-2 rounded hover:bg-slate-100 flex items-center justify-between';
+        btn.innerHTML = `<span>${r.label}</span><span id="badge-${r.id}" class="ml-2 text-sm text-slate-600"></span>`;
+        btn.addEventListener('click', ()=>activateTab(r.id));
+        tabs.appendChild(btn);
+
+        // content
+        const tab = document.createElement('div');
+        tab.className = 'tab bg-white rounded-2xl shadow p-6';
+        tab.id = `tab-${r.id}`;
+
+        // build content specific to type
+        let inner = `<h3 class="text-lg font-bold mb-2">${r.label}</h3><p class="text-sm text-slate-500 mb-4">${r.help}</p>`;
+
+        if(r.type==='tricks' || r.type==='cards'){
+          // inputs: one number per player (min 0, max depends)
+          inner += `<div class="grid grid-cols-4 gap-3 mb-3">`;
+          for(let p=0;p<4;p++){
+            inner += `<label class="block text-sm">${state.players[p]}<input id="inp-${r.id}-${p}" type="number" min="0" max="${r.type==='tricks'?13:r.expectedTricks}" value="0" class="mt-1 w-full border rounded p-2"></label>`;
+          }
+          inner += `</div>`;
+          inner += `<div class="flex items-center gap-3"><div id="msg-${r.id}" class="text-sm text-slate-500"></div><button id="save-${r.id}" class="px-3 py-2 rounded bg-blue-500 text-white">Guardar mão</button><button id="edit-${r.id}" class="px-3 py-2 rounded bg-slate-100 text-slate-700 hidden">Editar</button><button id="del-${r.id}" class="px-3 py-2 rounded bg-rose-100 text-rose-700 hidden">Apagar</button></div>`;
+        }
+
+        else if(r.type==='king'){
+          inner += `<div class="grid grid-cols-4 gap-3 mb-3">`;
+          for(let p=0;p<4;p++){
+            inner += `<label class="inline-flex items-center"><input name="king-${r.id}" type="radio" value="${p}" class="mr-2"> ${state.players[p]}</label>`;
+          }
+          inner += `</div><div class="mt-2"><button id="save-${r.id}" class="px-3 py-2 rounded bg-blue-500 text-white">Guardar mão</button><button id="edit-${r.id}" class="px-3 py-2 rounded bg-slate-100 text-slate-700 hidden">Editar</button><button id="del-${r.id}" class="px-3 py-2 rounded bg-rose-100 text-rose-700 hidden">Apagar</button><div id="msg-${r.id}" class="text-sm text-slate-500 mt-2"></div></div>`;
+        }
+
+        else if(r.type==='festa'){
+          inner += `<div class="flex gap-3 mb-3 items-center">
+                      <label class="inline-flex items-center gap-2"><input type="radio" name="mode-${r.id}" value="up" checked>Para Cima (+25/vaza)</label>
+                      <label class="inline-flex items-center gap-2"><input type="radio" name="mode-${r.id}" value="down">Para Baixo (325 -75/vaza)</label>
+                      <select id="trump-${r.id}" class="ml-auto border rounded p-2"><option value="none">Sem trunfo</option><option>Copas</option><option>Espadas</option><option>Ouros</option><option>Paus</option></select>
+                    </div>`;
+          inner += `<div class="grid grid-cols-4 gap-3 mb-3">`;
+          for(let p=0;p<4;p++) inner += `<label class="block text-sm">${state.players[p]}<input id="inp-${r.id}-${p}" type="number" min="0" max="13" value="0" class="mt-1 w-full border rounded p-2"></label>`;
+          inner += `</div>`;
+          inner += `<div class="flex items-center gap-3"><div id="msg-${r.id}" class="text-sm text-slate-500"></div><button id="save-${r.id}" class="px-3 py-2 rounded bg-blue-500 text-white">Guardar mão</button><button id="edit-${r.id}" class="px-3 py-2 rounded bg-slate-100 text-slate-700 hidden">Editar</button><button id="del-${r.id}" class="px-3 py-2 rounded bg-rose-100 text-rose-700 hidden">Apagar</button></div>`;
+        }
+
+        tab.innerHTML = inner;
+        contentArea.appendChild(tab);
+
+        // Attach event handlers after insertion
+        setTimeout(()=>attachHandlers(r),0);
+      });
+
+      // activate first tab
+      activateTab(RONDAS[0].id);
+    }
+
+    function attachHandlers(r){
+      const saveBtn = $(`#save-${r.id}`);
+      const editBtn = $(`#edit-${r.id}`);
+      const delBtn = $(`#del-${r.id}`);
+      const msg = $(`#msg-${r.id}`);
+
+      if(saveBtn) saveBtn.onclick = ()=>onSaveRound(r);
+      if(editBtn) editBtn.onclick = ()=>onEditRound(r);
+      if(delBtn) delBtn.onclick = ()=>onDeleteRound(r);
+
+      // if round already saved in state.rounds, reflect UI
+      const saved = state.rounds.find(rr => rr.id===r.id);
+      if(saved){ markRoundSaved(r, saved); }
+    }
+
+    function onSaveRound(r){
+      const msg = $(`#msg-${r.id}`);
+      msg.innerText='';
+      if(r.type==='tricks' || r.type==='cards'){
+        const vals = [];
+        for(let p=0;p<4;p++){ const v = parseInt($(`#inp-${r.id}-${p}`).value||0); if(isNaN(v) || v<0){ msg.innerText='Valores inválidos.'; return;} vals.push(v); }
+        const sum = vals.reduce((a,b)=>a+b,0);
+        const expected = r.expectedTricks;
+        if(expected!==undefined && sum !== expected){ msg.innerHTML = `Total inválido: ${sum} (esperado ${expected}).`; return; }
+
+        // compute points
+        let points = [0,0,0,0];
+        if(r.type==='tricks'){
+          for(let i=0;i<4;i++) points[i] = (r.perTrick||0) * vals[i];
+        } else { // cards
+          for(let i=0;i<4;i++) points[i] = (r.perCard||0) * vals[i];
+        }
+        saveRoundResult(r.id, vals, points, {vals});
+      }
+
+      else if(r.type==='king'){
+        const radios = document.getElementsByName(`king-${r.id}`);
+        let chosen = -1; for(const rr of radios) if(rr.checked) chosen = parseInt(rr.value);
+        if(chosen<0){ msg.innerText='Escolha quem recebeu o Rei de Copas.'; return; }
+        const points = [0,0,0,0]; points[chosen] = r.perKing || 0; // perKing is negative
+        saveRoundResult(r.id, [chosen], points, {king: chosen});
+      }
+
+      else if(r.type==='festa'){
+        // read mode
+        const mode = document.querySelector(`input[name="mode-${r.id}"]:checked`).value;
+        const trump = $(`#trump-${r.id}`).value;
+        const vals = []; for(let p=0;p<4;p++){ const v = parseInt($(`#inp-${r.id}-${p}`).value||0); if(isNaN(v)||v<0){ msg.innerText='Valores inválidos.'; return;} vals.push(v); }
+        const sum = vals.reduce((a,b)=>a+b,0);
+        if(sum !== 13){ msg.innerText = `Total inválido de vazas: ${sum} (esperado 13).`; return; }
+        let points = [0,0,0,0];
+        if(mode==='up'){
+          for(let i=0;i<4;i++) points[i] = 25 * vals[i];
+        } else {
+          for(let i=0;i<4;i++) points[i] = 325 - 75 * vals[i];
+        }
+        saveRoundResult(r.id, vals, points, {mode, trump});
+      }
+
+      renderScores(); saveLocal();
+    }
+
+    function saveRoundResult(id, inputs, points, meta){
+      // if round already exists, subtract previous points first
+      const prevIdx = state.rounds.findIndex(rr=>rr.id===id);
+      if(prevIdx>=0){ const prev = state.rounds[prevIdx]; for(let i=0;i<4;i++) state.totals[i] -= prev.points[i]; state.rounds.splice(prevIdx,1); }
+      // add new
+      state.rounds.push({id, inputs, points, meta});
+      for(let i=0;i<4;i++) state.totals[i] += points[i];
+      // update UI: disable inputs for that tab
+      markRoundSavedById(id);
+      updateBadges();
+    }
+
+    function markRoundSaved(r, savedData){
+      // disable inputs and show edit/delete
+      if(r.type==='king'){
+        const radios = document.getElementsByName(`king-${r.id}`);
+        radios.forEach(rr=> rr.disabled = true);
+      } else {
+        for(let p=0;p<4;p++){ const inp = $(`#inp-${r.id}-${p}`); if(inp) inp.disabled = true; }
+      }
+      const saveBtn = $(`#save-${r.id}`); if(saveBtn) saveBtn.classList.add('hidden');
+      const editBtn = $(`#edit-${r.id}`); if(editBtn) editBtn.classList.remove('hidden');
+      const delBtn = $(`#del-${r.id}`); if(delBtn) delBtn.classList.remove('hidden');
+      // show small summary in badge
+      const badge = $(`#badge-${r.id}`); if(badge){ const s = savedData.points.map(n=>n>=0?`+${n}`:n).join(' | '); badge.innerText = s; }
+    }
+
+    function markRoundSavedById(id){ const r = RONDAS.find(x=>x.id===id); const saved = state.rounds.find(rr=>rr.id===id); if(saved) markRoundSaved(r, saved); }
+
+    function onEditRound(r){
+      // enable inputs and adjust totals (remove saved points from totals but keep round in memory until re-saved?) We'll subtract and remove round.
+      const idx = state.rounds.findIndex(rr=>rr.id===r.id); if(idx<0) return;
+      const saved = state.rounds[idx];
+      for(let i=0;i<4;i++) state.totals[i] -= saved.points[i];
+      state.rounds.splice(idx,1);
+      // enable inputs
+      if(r.type==='king'){
+        const radios = document.getElementsByName(`king-${r.id}`);
+        radios.forEach(rr=> rr.disabled = false); radios.forEach(rr=> rr.checked = false);
+      } else {
+        for(let p=0;p<4;p++){ const inp = $(`#inp-${r.id}-${p}`); if(inp){ inp.disabled = false; inp.value = 0; } }
+      }
+      const saveBtn = $(`#save-${r.id}`); if(saveBtn) saveBtn.classList.remove('hidden');
+      const editBtn = $(`#edit-${r.id}`); if(editBtn) editBtn.classList.add('hidden');
+      const delBtn = $(`#del-${r.id}`); if(delBtn) delBtn.classList.add('hidden');
+      updateBadges(); renderScores(); saveLocal();
+    }
+
+    function onDeleteRound(r){ if(!confirm('Apagar a marcação desta mão?')) return; const idx = state.rounds.findIndex(rr=>rr.id===r.id); if(idx<0) return; const saved = state.rounds[idx]; for(let i=0;i<4;i++) state.totals[i] -= saved.points[i]; state.rounds.splice(idx,1);
+      // reset UI
+      if(r.type==='king'){
+        const radios = document.getElementsByName(`king-${r.id}`); radios.forEach(rr=>{ rr.disabled=false; rr.checked=false });
+      } else {
+        for(let p=0;p<4;p++){ const inp = $(`#inp-${r.id}-${p}`); if(inp){ inp.disabled=false; inp.value=0 } }
+      }
+      const saveBtn = $(`#save-${r.id}`); if(saveBtn) saveBtn.classList.remove('hidden');
+      const editBtn = $(`#edit-${r.id}`); if(editBtn) editBtn.classList.add('hidden');
+      const delBtn = $(`#del-${r.id}`); if(delBtn) delBtn.classList.add('hidden');
+      updateBadges(); renderScores(); saveLocal(); }
+
+    function updateBadges(){ RONDAS.forEach(r=>{ const badge = $(`#badge-${r.id}`); const saved = state.rounds.find(rr=>rr.id===r.id); if(badge) badge.innerText = saved ? saved.points.map(n=>n>=0?`+${n}`:n).join(' | ') : ''; }); }
+
+    function activateTab(id){ // show content and mark active button
+      $$('.tab').forEach(t=>t.classList.remove('active'));
+      $(`#tab-${id}`).classList.add('active');
+      $$('.tab-btn').forEach(b=>b.classList.remove('active'));
+      const btns = $$('.tab-btn'); btns.find(b=> b.innerText.trim().startsWith(RONDAS.find(r=>r.id===id).label.split(' - ')[0]))?.classList.add('active');
+    }
+
+    function renderScores(){ for(let i=0;i<4;i++){ const el = document.getElementById(`total-${i}`); if(el) el.innerText = state.totals[i] >= 0 ? `+${state.totals[i]}` : `${state.totals[i]}`; } }
+
+    function renderAllTabs(){ // re-render tabs to reflect player names in labels and inputs
+      renderTabs(); updateBadges(); renderScores(); }
+
+    // Reset
+    $('#resetAll').addEventListener('click', ()=>{ if(!confirm('Resetar tudo?')) return; state.totals=[0,0,0,0]; state.rounds=[]; RONDAS.forEach(r=>{ if(r.type==='festa'){} }); renderAllTabs(); saveLocal(); });
+
+    // Export HTML current (simple) — creates a downloadable file with the current HTML
+    $('#exportHtml').addEventListener('click', ()=>{
+      const doc = '<!doctype html>\n' + document.documentElement.outerHTML;
+      const blob = new Blob([doc], {type: 'text/html'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'king-jogo.html'; a.click(); URL.revokeObjectURL(url);
+    });
+
+    // Local storage
+    function saveLocal(){ localStorage.setItem('king_state_v2', JSON.stringify(state)); }
+    function loadLocal(){ const s = localStorage.getItem('king_state_v2'); if(!s) return; try{ const ss = JSON.parse(s); if(ss.players) state.players = ss.players; if(ss.totals) state.totals = ss.totals; if(ss.rounds) state.rounds = ss.rounds; }catch(e){console.warn('load failed',e);} }
+
+    // Initialize app
+    (function init(){ loadLocal(); // render header players
+      // replace header inner area created earlier with player grid
+      const headerTarget = document.querySelector('header > div'); headerTarget.innerHTML = '<h1 class="text-xl font-bold">KING — Jogo de Cartas (Validação completa)</h1><div class="ml-auto grid grid-cols-4 gap-3"></div>';
+      renderPlayersHeader(); renderTabs(); updateBadges(); renderScores();
+      // mark existing saved rounds UI
+      RONDAS.forEach(r=>{ const saved = state.rounds.find(rr=>rr.id===r.id); if(saved) markRoundSaved(r, saved); });
+    })();
+  </script></body>
+</html>
